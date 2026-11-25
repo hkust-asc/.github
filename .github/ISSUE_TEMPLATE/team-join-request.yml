@@ -1,0 +1,27 @@
+name: Request to join a team
+description: Request membership in an hkust-asc GitHub team
+title: "[Join] "
+labels: ["team-join-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit this issue to request access to an `hkust-asc` team.
+        Your GitHub account (the author of this issue) will be added once an organization owner adds the `approved` label.
+  - type: dropdown
+    id: team
+    attributes:
+      label: Team
+      description: Select the team you want to join.
+      options:
+        - organizer
+        - cohort-26
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Reason / Role
+      description: Briefly describe your role or why you need access.
+    validations:
+      required: true

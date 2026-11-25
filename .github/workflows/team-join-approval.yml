@@ -1,0 +1,69 @@
+name: Approve team join request
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  issues: write
+
+jobs:
+  approve:
+    if: github.event.label.name == 'approved' && contains(github.event.issue.labels.*.name, 'team-join-request')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add requester to team
+        env:
+          ORG_TOKEN: ${{ secrets.TEAM_MEMBERSHIP_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ORG: hkust-asc
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          APPLICANT: ${{ github.event.issue.user.login }}
+          APPROVER: ${{ github.actor }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${ORG_TOKEN}" ]; then
+            gh issue comment "${ISSUE_NUMBER}" -R "${REPO}" \
+              --body "Missing secret \`TEAM_MEMBERSHIP_TOKEN\` on \`${REPO}\`. Please configure it before approving."
+            exit 1
+          fi
+
+          ROLE=$(GH_TOKEN="${ORG_TOKEN}" gh api "/orgs/${ORG}/memberships/${APPROVER}" \
+            --jq 'select(.state == "active") | .role' 2>/dev/null || true)
+          if [ "${ROLE}" != "admin" ]; then
+            gh issue edit "${ISSUE_NUMBER}" -R "${REPO}" --remove-label "approved"
+            gh issue comment "${ISSUE_NUMBER}" -R "${REPO}" \
+              --body "@${APPROVER} Only organization owners can approve team join requests."
+            exit 0
+          fi
+
+          TEAM=$(printf '%s\n' "${ISSUE_BODY}" | awk '
+            /^### Team$/ { found=1; next }
+            found && NF { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0); print; exit }
+          ')
+
+          case "${TEAM}" in
+            organizer|cohort-26) ;;
+            *)
+              gh issue comment "${ISSUE_NUMBER}" -R "${REPO}" \
+                --body "Could not determine a valid team from this issue (got: \`${TEAM:-empty}\`). Allowed teams: \`organizer\`, \`cohort-26\`."
+              exit 1
+              ;;
+          esac
+
+          STATE=$(GH_TOKEN="${ORG_TOKEN}" gh api --method PUT \
+            -H "Accept: application/vnd.github+json" \
+            "/orgs/${ORG}/teams/${TEAM}/memberships/${APPLICANT}" \
+            -f role=member --jq '.state')
+
+          if [ "${STATE}" = "active" ]; then
+            MSG="Approved by @${APPROVER}. @${APPLICANT} has been added to \`@${ORG}/${TEAM}\`."
+          else
+            MSG="Approved by @${APPROVER}. An organization invitation for \`@${ORG}/${TEAM}\` has been sent to @${APPLICANT}. Please accept the invitation via email or GitHub notifications."
+          fi
+
+          gh issue comment "${ISSUE_NUMBER}" -R "${REPO}" --body "${MSG}"
+          gh issue close "${ISSUE_NUMBER}" -R "${REPO}" --reason completed
